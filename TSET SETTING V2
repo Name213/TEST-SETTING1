@@ -14,10 +14,10 @@ local function _d(x)
     return mime.unb64(x)
 end
 
--- FILL IN YOUR APP SECRET HERE
-local APP_NAME = _d("WGlhbmNZVFJFTUU=")  -- XiancYTREME
-local OWNER_ID = _d("blpqZDN4MkVYOQ==")  -- yzjd3x2EX9
-local APP_SECRET = "9b0a1bb14b2691321ea81ffc4fafb080213bc6cc1355babdf0db5969bf8ffbb7"
+-- KEYAUTH CREDENTIALS
+local APP_NAME = _d("Rml2ZU0tU2V0dGluZw==")  -- FiveM-Setting
+local OWNER_ID = _d("Y0ZrQ1NZNXNNWg==")  -- cFkCSY5sMZ
+local APP_SECRET = "fdb1d9e47fd213c82dd8f3cb983e7ca0bc2b514db9c22c73803582333d902026"
 local VERSION = "1.0"
 local KEYAUTH_API = "https://keyauth.win/api/1.3/"
 
@@ -49,14 +49,21 @@ local function http_post(url, data)
         method = "POST",
         headers = {
             ["Content-Type"] = "application/x-www-form-urlencoded",
-            ["Content-Length"] = tostring(#post_data)
+            ["Content-Length"] = tostring(#post_data),
+            ["User-Agent"] = "KeyAuth"
         },
         source = ltn12.source.string(post_data),
         sink = ltn12.sink.table(response_body)
     }
     
     if code == 200 then
-        return json.decode(table.concat(response_body))
+        local body = table.concat(response_body)
+        local success, decoded = pcall(json.decode, body)
+        if success then
+            return decoded
+        else
+            return nil, "JSON Decode Error: " .. tostring(decoded)
+        end
     else
         return nil, "HTTP Error: " .. tostring(code)
     end
@@ -69,7 +76,7 @@ local function get_hwid()
     
     if package.config:sub(1,1) == '\\' then
         -- Windows
-        handle = io.popen("wmic csproduct get uuid")
+        handle = io.popen("wmic csproduct get uuid 2>nul")
         if handle then
             local result = handle:read("*a")
             handle:close()
@@ -110,6 +117,7 @@ local function print_colored(text, color)
         cyan = "\27[96m",
         blue = "\27[94m",
         magenta = "\27[95m",
+        white = "\27[97m",
         reset = "\27[0m"
     }
     print(colors[color] .. text .. colors.reset)
@@ -117,33 +125,37 @@ end
 
 -- ============= KEYAUTH SYSTEM =============
 local function login_keyauth(license_key)
-    print_colored("[!] กำลังเชื่อมต่อกับเซิร์ฟเวอร์...", "yellow")
+    print_colored("[!] กำลังเชื่อมต่อกับเซิร์ฟเวอร์ KeyAuth...", "yellow")
     
     -- 1. INIT
     local init_body = {
         type = "init",
         ver = VERSION,
         name = APP_NAME,
-        ownerid = OWNER_ID,
-        -- secret = APP_SECRET  -- Uncomment if secret is required
+        ownerid = OWNER_ID
     }
     
+    print_colored("[*] กำลังเริ่มต้นเซสชัน...", "cyan")
     local init_response, err = http_post(KEYAUTH_API, init_body)
     
     if not init_response then
-        print_colored("ข้อผิดพลาดการเชื่อมต่อ: " .. tostring(err), "red")
+        print_colored("❌ ข้อผิดพลาดการเชื่อมต่อ: " .. tostring(err), "red")
         return false
     end
     
-    if init_response.success ~= true then
-        print_colored("การเริ่มต้นเซิร์ฟเวอร์ล้มเหลว: " .. tostring(init_response.message), "red")
+    if not init_response.success then
+        print_colored("❌ การเริ่มต้นเซิร์ฟเวอร์ล้มเหลว: " .. tostring(init_response.message), "red")
         return false
     end
     
     local sessionid = init_response.sessionid
+    print_colored("[✓] Session ID: " .. sessionid, "green")
     
     -- 2. LICENSE LOGIN
     local hwid = get_hwid()
+    print_colored("[*] Hardware ID: " .. hwid, "cyan")
+    print_colored("[*] กำลังตรวจสอบ License...", "cyan")
+    
     local login_body = {
         type = "license",
         key = license_key,
@@ -156,56 +168,79 @@ local function login_keyauth(license_key)
     local login_response, err = http_post(KEYAUTH_API, login_body)
     
     if not login_response then
-        print_colored("ข้อผิดพลาดการเชื่อมต่อ: " .. tostring(err), "red")
+        print_colored("❌ ข้อผิดพลาดการเชื่อมต่อ: " .. tostring(err), "red")
         return false
     end
     
-    if login_response.success == true then
+    if login_response.success then
         local username = "User"
-        if login_response.info and login_response.info.username then
-            username = login_response.info.username
+        local expiry = "N/A"
+        local subscription = "N/A"
+        
+        if login_response.info then
+            if login_response.info.username then
+                username = login_response.info.username
+            end
+            if login_response.info.subscriptions then
+                for i, sub in ipairs(login_response.info.subscriptions) do
+                    subscription = sub.subscription
+                    expiry = sub.expiry
+                    break
+                end
+            end
         end
-        print_colored("เข้าสู่ระบบสำเร็จ! ยินดีต้อนรับ, " .. username, "green")
-        return true
+        
+        print_colored("\n" .. string.rep("=", 60), "green")
+        print_colored("           ✓ เข้าสู่ระบบสำเร็จ!", "green")
+        print_colored(string.rep("=", 60), "green")
+        print_colored("  👤 ผู้ใช้: " .. username, "white")
+        print_colored("  📦 แพ็คเกจ: " .. subscription, "white")
+        print_colored("  ⏰ หมดอายุ: " .. os.date("%Y-%m-%d %H:%M:%S", tonumber(expiry) or 0), "white")
+        print_colored(string.rep("=", 60), "green")
+        
+        return true, {username = username, subscription = subscription, expiry = expiry}
     else
-        print_colored("การเข้าสู่ระบบล้มเหลว: " .. tostring(login_response.message), "red")
+        print_colored("\n❌ การเข้าสู่ระบบล้มเหลว: " .. tostring(login_response.message), "red")
         return false
     end
 end
 
 -- ============= SYSTEM OPTIMIZATION FUNCTIONS =============
 local function get_memory_info()
-    -- Get system memory information in MB
     if package.config:sub(1,1) == '\\' then
         -- Windows
-        local handle = io.popen('wmic OS get FreePhysicalMemory,TotalVisibleMemorySize /Value')
-        local result = handle:read("*a")
-        handle:close()
-        
-        local total = tonumber(result:match("TotalVisibleMemorySize=(%d+)"))
-        local free = tonumber(result:match("FreePhysicalMemory=(%d+)"))
-        
-        if total and free then
-            total = math.floor(total / 1024 * 100) / 100
-            free = math.floor(free / 1024 * 100) / 100
-            local used = math.floor((total - free) * 100) / 100
+        local handle = io.popen('wmic OS get FreePhysicalMemory,TotalVisibleMemorySize /Value 2>nul')
+        if handle then
+            local result = handle:read("*a")
+            handle:close()
             
-            return {Total = total, Used = used, Free = free}
+            local total = tonumber(result:match("TotalVisibleMemorySize=(%d+)"))
+            local free = tonumber(result:match("FreePhysicalMemory=(%d+)"))
+            
+            if total and free then
+                total = math.floor(total / 1024 * 100) / 100
+                free = math.floor(free / 1024 * 100) / 100
+                local used = math.floor((total - free) * 100) / 100
+                
+                return {Total = total, Used = used, Free = free}
+            end
         end
     else
         -- Linux/Unix
         local handle = io.popen('free -m')
-        local result = handle:read("*a")
-        handle:close()
-        
-        local total, used, free = result:match("Mem:%s+(%d+)%s+(%d+)%s+(%d+)")
-        
-        if total then
-            return {
-                Total = tonumber(total),
-                Used = tonumber(used),
-                Free = tonumber(free)
-            }
+        if handle then
+            local result = handle:read("*a")
+            handle:close()
+            
+            local total, used, free = result:match("Mem:%s+(%d+)%s+(%d+)%s+(%d+)")
+            
+            if total then
+                return {
+                    Total = tonumber(total),
+                    Used = tonumber(used),
+                    Free = tonumber(free)
+                }
+            end
         end
     end
     
@@ -213,16 +248,12 @@ local function get_memory_info()
 end
 
 local function clean_folder(path)
-    -- Clean a folder and return size and count of deleted files
     local size = 0
     local count = 0
     
-    -- Check if path exists
-    local f = io.open(path, "r")
-    if not f then
+    if not path then
         return {Size = 0, Count = 0}
     end
-    f:close()
     
     if package.config:sub(1,1) == '\\' then
         -- Windows
@@ -233,7 +264,7 @@ local function clean_folder(path)
             
             for line in result:gmatch("[^\r\n]+") do
                 local file_size = line:match("^%s*(%d+)")
-                if file_size then
+                if file_size and tonumber(file_size) then
                     size = size + tonumber(file_size)
                     count = count + 1
                 end
@@ -244,19 +275,13 @@ local function clean_folder(path)
         end
     else
         -- Linux/Unix
-        local handle = io.popen('find "' .. path .. '" -type f -exec stat -f%z {} \\; 2>/dev/null')
+        local handle = io.popen('find "' .. path .. '" -type f 2>/dev/null | wc -l')
         if handle then
-            for line in handle:lines() do
-                local file_size = tonumber(line)
-                if file_size then
-                    size = size + file_size
-                    count = count + 1
-                end
-            end
+            count = tonumber(handle:read("*a")) or 0
             handle:close()
-            
-            os.execute('rm -rf "' .. path .. '"/* 2>/dev/null')
         end
+        
+        os.execute('rm -rf "' .. path .. '"/* 2>/dev/null')
     end
     
     return {Size = size, Count = count}
@@ -279,7 +304,7 @@ local function optimize_network()
         "netsh int tcp set global timestamps=disabled",
         "netsh int tcp set global nonsackrttresiliency=disabled",
         "netsh int tcp set global initialrto=2000",
-        "netsh int tcp set global rtoversions=1"
+        "netsh int tcp set global maxsynretransmissions=2"
     }
     
     for _, cmd in ipairs(commands) do
@@ -314,7 +339,7 @@ local function optimize_input_lag()
 end
 
 local function optimize_visuals()
-    print_colored("   >>> กำลังปรับแต่ง Visual Effects (ประสิทธิภาพสูงสุด)...", "cyan")
+    print_colored("   >>> กำลังปรับแต่ง Visual Effects...", "cyan")
     
     if package.config:sub(1,1) ~= '\\' then
         print_colored("   [ข้าม - รองรับเฉพาะ Windows]", "yellow")
@@ -323,7 +348,8 @@ local function optimize_visuals()
     
     local reg_commands = {
         'reg add "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\VisualEffects" /v "VisualFXSetting" /t REG_DWORD /d 2 /f',
-        'reg add "HKCU\\Control Panel\\Desktop\\WindowMetrics" /v "MinAnimate" /t REG_SZ /d "0" /f'
+        'reg add "HKCU\\Control Panel\\Desktop\\WindowMetrics" /v "MinAnimate" /t REG_SZ /d "0" /f',
+        'reg add "HKCU\\Control Panel\\Desktop" /v "UserPreferencesMask" /t REG_BINARY /d 9012038010000000 /f'
     }
     
     for _, cmd in ipairs(reg_commands) do
@@ -344,8 +370,7 @@ local function clean_temp_files()
     local temp_paths = {
         os.getenv("TEMP"),
         os.getenv("TMP"),
-        "C:\\Windows\\Temp",
-        os.getenv("LOCALAPPDATA") .. "\\Temp"
+        "C:\\Windows\\Temp"
     }
     
     local total_size = 0
@@ -365,15 +390,15 @@ end
 
 local function run_optimization()
     print_colored("\n" .. string.rep("=", 60), "blue")
-    print_colored("         เริ่มการปรับแต่งระบบ", "magenta")
+    print_colored("         🚀 เริ่มการปรับแต่งระบบ", "magenta")
     print_colored(string.rep("=", 60) .. "\n", "blue")
     
     -- Display memory info
     print_colored("📊 ข้อมูลหน่วยความจำ:", "yellow")
     local mem_info = get_memory_info()
     print(string.format("   ทั้งหมด: %.2f MB", mem_info.Total))
-    print(string.format("   ใช้ไป: %.2f MB", mem_info.Used))
-    print(string.format("   ว่าง: %.2f MB\n", mem_info.Free))
+    print(string.format("   ใช้ไป: %.2f MB (%.1f%%)", mem_info.Used, (mem_info.Used/mem_info.Total)*100))
+    print(string.format("   ว่าง: %.2f MB (%.1f%%)\n", mem_info.Free, (mem_info.Free/mem_info.Total)*100))
     
     -- Run optimizations
     print_colored("🔧 กำลังดำเนินการปรับแต่ง...\n", "yellow")
@@ -392,18 +417,18 @@ end
 -- ============= MAIN MENU =============
 local function show_menu()
     print_colored("\n" .. string.rep("=", 60), "blue")
-    print_colored("                    เมนูหลัก", "magenta")
+    print_colored("                    📋 เมนูหลัก", "magenta")
     print_colored(string.rep("=", 60), "blue")
-    print("\n  [1] เริ่มการปรับแต่งระบบ")
-    print("  [2] แสดงข้อมูลระบบ")
-    print("  [3] ออกจากโปรแกรม\n")
+    print("\n  [1] 🚀 เริ่มการปรับแต่งระบบ")
+    print("  [2] 📊 แสดงข้อมูลระบบ")
+    print("  [3] 🚪 ออกจากโปรแกรม\n")
     print_colored(string.rep("=", 60), "blue")
     io.write("\n  เลือกตัวเลือก (1-3): ")
 end
 
 local function show_system_info()
     print_colored("\n" .. string.rep("=", 60), "blue")
-    print_colored("                 ข้อมูลระบบ", "magenta")
+    print_colored("                 💻 ข้อมูลระบบ", "magenta")
     print_colored(string.rep("=", 60) .. "\n", "blue")
     
     local mem_info = get_memory_info()
@@ -412,7 +437,7 @@ local function show_system_info()
     print(string.format("   ใช้ไป: %.2f MB (%.1f%%)", mem_info.Used, (mem_info.Used/mem_info.Total)*100))
     print(string.format("   ว่าง: %.2f MB (%.1f%%)", mem_info.Free, (mem_info.Free/mem_info.Total)*100))
     
-    print_colored("\n🖥️  Hardware ID:", "cyan")
+    print_colored("\n🔑 Hardware ID:", "cyan")
     print("   " .. get_hwid())
     
     print_colored("\n💻 ระบบปฏิบัติการ:", "cyan")
@@ -435,16 +460,16 @@ local function main()
     os.execute(package.config:sub(1,1) == '\\' and 'cls' or 'clear')
     
     print_colored(string.rep("=", 60), "blue")
-    print_colored("           ZERO LAB - System Optimizer", "magenta")
-    print_colored("                 XIANCODE MANUTAU", "cyan")
+    print_colored("           🎮 ZERO LAB - FiveM Optimizer", "magenta")
+    print_colored("                 System Optimization Tool", "cyan")
     print_colored(string.rep("=", 60) .. "\n", "blue")
     
     io.write("🔑 กรุณาใส่ License Key: ")
     local license_key = io.read()
     
-    if login_keyauth(license_key) then
-        print_colored("\n[✓] ยืนยันตัวตนสำเร็จ!", "green")
-        
+    local success, user_info = login_keyauth(license_key)
+    
+    if success then
         -- Main program loop
         while true do
             show_menu()
@@ -456,6 +481,7 @@ local function main()
                 show_system_info()
             elseif choice == "3" then
                 print_colored("\n👋 ขอบคุณที่ใช้บริการ ZERO LAB!", "cyan")
+                print_colored("💙 See you again!", "blue")
                 break
             else
                 print_colored("\n❌ ตัวเลือกไม่ถูกต้อง กรุณาเลือก 1-3", "red")
@@ -465,6 +491,7 @@ local function main()
         
     else
         print_colored("\n[✗] การยืนยันตัวตนล้มเหลว!", "red")
+        print_colored("กรุณาตรวจสอบ License Key ของคุณ", "yellow")
         io.write("\nกด Enter เพื่อออก...")
         io.read()
     end
